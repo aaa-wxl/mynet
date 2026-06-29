@@ -2,7 +2,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ResNet import ResNet
+try:
+    from .ResNet import ResNet
+except ImportError:
+    from ResNet import ResNet
 class SCS(nn.Module):
     def __init__(self, features, WH, M, G, r, stride=1, L=32,k=1):
         super(SCS, self).__init__()
@@ -75,9 +78,9 @@ class ChannelAttention(nn.Module):
         self.k_w = nn.Linear(channel,32)
 
     def pcc(self,x):
-        mean = torch.mean(x, dim=1, keepdim=True)
+        mean = torch.mean(x, dim=2, keepdim=True)
         ct = x - mean
-        std = torch.std(x, dim=1, keepdim=True)
+        std = torch.linalg.vector_norm(ct, dim=2, keepdim=True).clamp_min(1e-6)
         cov_matrix = torch.matmul(ct, ct.transpose(1, 2))
         pcc = cov_matrix / (torch.matmul(std, std.transpose(1, 2)))
         return pcc
@@ -123,8 +126,9 @@ class TopologySelfAwareAttention(nn.Module):
 
 
 class MutilModal(nn.Module):
-    def __init__(self,type='classification'):
+    def __init__(self,type='classification', num_classes=3):
         super(MutilModal,self).__init__()
+        self.type = type
         self.eeg_modal=TopologySelfAwareAttention()
         self.expand=nn.Sequential(
             nn.ConstantPad2d((10,10,0,16), 0)
@@ -133,25 +137,26 @@ class MutilModal(nn.Module):
         self.scs = SCS(features=16, WH=36 * 36, M=3, G=16, r=2)
         self.res_net= ResNet(16,32,[2,2,2,2])
         if type=='classification':
-            self.classification=nn.Sequential(
-                nn.Linear(256,2),
-                nn.Softmax(dim=1)
-            )
+            self.classification=nn.Linear(256,num_classes)
         else:
             self.classification = nn.Sequential(
                 nn.Linear(256, 1),
                 nn.Sigmoid()
             )
     def split_band_fusion(self,e_data,o_data):
-        o_data = o_data.unsqueeze(1).repeat(1, 3, 1, 1)
         e_data = self.expand(e_data)
+        if o_data.dim() == 2:
+            o_data = o_data.unsqueeze(1).repeat(1, e_data.size(-1), 1)
+        if o_data.dim() != 3:
+            raise ValueError("EOG input must have shape [batch, 36] or [batch, height, width]")
+        o_data = o_data.unsqueeze(1)
+        if o_data.size(-2) != 36 or o_data.size(-1) != e_data.size(-1):
+            o_data = F.interpolate(o_data, size=(36, e_data.size(-1)), mode='bilinear', align_corners=False)
+        o_data = o_data.repeat(1, e_data.size(1), 1, 1)
         x = torch.cat((e_data, o_data), dim=2)
         return x
     def forward(self,e_data,o_data):
-        e_data=self.eeg_modal(e_data)
-
-        o_data=o_data.unsqueeze(1).repeat(1,3,1,1)
-        e_data = self.expand(e_data)
+        e_data,_=self.eeg_modal(e_data)
         x=self.split_band_fusion(e_data,o_data)
         x=self.psp(x)
         x=self.scs(x)

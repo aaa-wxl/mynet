@@ -20,5 +20,27 @@ It contains the following five packages.
 
 * **model.network** : Contains the definition of the network structure of the HMS-TENet network
 
+## SEED-VIG reproduction commands
+
+This branch keeps the original HMS-TENet structure and adds the minimum code needed to reproduce it on the local SEED-VIG EEG+EOG classification task.
+
+Run a one-batch smoke test:
+
+```bash
+conda run -n torch python experiments/train_original_hmstenet.py --data-root ..\data\SEED-VIG --epochs 1 --batch-size 2 --max-batches 1 --eval-max-batches 1 --fold 0 --run-dir runs\hmstenet_original_smoke --device cpu
+```
+
+Run fold 0 on GPU:
+
+```bash
+conda run -n torch python experiments/train_original_hmstenet.py --data-root ..\data\SEED-VIG --epochs 20 --batch-size 16 --fold 0 --run-dir runs\hmstenet_original_f0 --tensorboard --early-stopping-patience 5 --early-stopping-min-delta 0.0001 --device cuda
+```
+
+Summarize five folds after `f0` to `f4` finish:
+
+```bash
+conda run -n torch python experiments/summarize_folds.py --run-root runs --prefix hmstenet_original_f --folds 0 1 2 3 4
+```
+
 
 
